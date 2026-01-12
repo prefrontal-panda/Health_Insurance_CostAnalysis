@@ -1,0 +1,252 @@
+---
+title: "Medical_Insurance_Prediction"
+author: "Debbie Chong"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+# Preamble
+
+This script is used to analyse the 'insurance.csv' file from Kaggle. Available here: https://www.kaggle.com/datasets/mirichoi0218/insurance?resource=download
+For this exercise, we will:
+1. Perform basic analysis to determine the demongraphics of individuals in the dataset
+2. Predicting insurance costs for general cohorts
+
+```{r setup, include=FALSE}
+# Setting up
+library(tidyverse)
+library(ggplot2)
+
+# Reading in files
+df <- read.csv(file = "insurance.csv", header = TRUE, sep = ",")
+```
+
+# Dataframe Structure
+
+Before we being, we can check a couple of initial pieces of information related to the dataframe.
+
+```{r missing values}
+# Check for any missing values
+colSums(is.na(df))
+```
+```{r df information}
+# We could also check the information for each column
+str(df)
+```
+```{r summary stats}
+summary(df[c("age", "bmi", "children", "charges")])
+
+```
+
+# Exploratory Analysis
+
+We will be performing an initial exploratory analysis to identify:
+- the demographics of the individuals in the dataset
+- any similarities/correlation in the BMI, age, and medical charges for each individual
+
+```{r data distribution}
+# Identifying age range, and BMI and medical charge distribution
+ggplot(df,
+       aes(x = charges)) +
+  geom_histogram(binwidth = 1.0) +
+  labs(title = "Charges")
+
+hist(df$charges)
+
+# BMI
+#ggplot(df,
+#       aes(x = bmi)) +
+#  geom_histogram(binwidth = 0.5) +
+#  ggtitle("BMI Distribution")
+```
+
+```{r BMI vs medical chages}
+# Relationship between BMI and medical charges
+ggplot(df,
+       aes(x = bmi, y = charges, color = sex)) +
+  geom_point() +
+  facet_wrap(~ region)
+
+# Age and medical costs
+ggplot(df,
+       aes(x = age, y = charges, color = sex)) +
+  geom_point() +
+  facet_wrap(~ region)
+
+# Smoking and BMI
+ggplot(df,
+       aes(x = sex, y = bmi, color = smoker)) +
+  geom_boxplot() +
+  facet_wrap(~ region)
+
+```
+
+# Predictive Modelling
+
+Here, we will attempt to predict the insurance costs of individuals based on their:
+1. Smoking status
+2. Region
+3. Current Medical Costs
+4. BMI
+
+## Log transformation
+
+Because the medical charges are heavily right-skewed, we need to transform the column to be normally distributed.
+
+```{r log transform}
+# Making a new column for the transformed values
+df$log_charges <- log2(df$charges)
+hist(df$log_charges)
+
+```
+
+## Selecting variables
+
+```{r correlation}
+# Identifying correlation between numerical variables
+# This is done to identify potential predictive features to use
+
+cor(df[c("age", "bmi", "charges", "children", "log_charges")])
+pairs(df[c("age", "bmi", "charges", "children", "log_charges")])
+
+# Plot heatmap
+library(corrplot)
+
+heatmap_df <- df[c("age", "bmi", "charges", "children", "log_charges")]
+
+corrplot(cor(heatmap_df),
+  method = "number",
+  type = "upper" # show only upper side
+)
+
+```
+The relationship between BMI and children shows a single column for each number of children. This indicates that there may be a categorical variables causing this pattern. Thus, linear regression will not work as it depends on continuous variables.
+
+The correlation plot shows that age has a relatively higher correlation between the log-transformed charges compared to the regular charges. Conversely, BMI shows a weaker correlation with the log-charges compared to the regular charges. Additionally, children have the lowest correlation with the other three variables. 
+
+We will then investigate the distribution of values (for the categorical variables) within the log-changes column to determine which categorical variables may contribute to differences in charges.
+
+```{r categorical variables}
+# Boxplots to identify distribution of categorical variables
+# Sex
+df %>%
+  ggplot( aes(x=sex, y=log_charges, fill=sex)) +
+    geom_boxplot() +
+    #scale_fill_viridis(discrete = TRUE, alpha=0.6, option="A") +
+    #theme_ipsum() +
+    theme(
+      legend.position="none",
+      plot.title = element_text(size=11)
+    ) +
+    ggtitle("Distribution of log-charges by sex") +
+    xlab("")
+
+# Smoker status
+df %>%
+  ggplot( aes(x=smoker, y=log_charges, fill=smoker)) +
+    geom_boxplot() +
+    theme(
+      legend.position="none",
+      plot.title = element_text(size=11)
+    ) +
+    ggtitle("Distribution of log-charges by smoking status") +
+    xlab("")
+
+# Region
+df %>%
+  ggplot( aes(x=region, y=log_charges, fill=region)) +
+    geom_boxplot() +
+    theme(
+      legend.position="none",
+      plot.title = element_text(size=11)
+    ) +
+    ggtitle("Distribution of log-charges by region") +
+    xlab("")
+
+```
+
+From the above, it can be seen that there is a noticeable difference between the charges for the different smoking statuses.
+
+Overall, it can be said that age, BMI, and smoking status are positively associated with higher medical charges. Thus, these variables will be included in the model.
+
+## Modelling Costs
+
+```{r Training and testing datasets}
+# Making seperate dataframe
+insurance_pred <- df[c("age", "bmi", "smoker", "log_charges")]
+insurance_pred$is_smoker <- insurance_pred$smoker == "yes"
+# Can do the same for sex or region if you want
+# e.g. insurance_pred$is_male <- insurance_pred$sex == "male"
+
+
+# 75% for training set, 25% for test set
+library(caTools)
+# Set seed for reproducibility
+set.seed(123)
+# Split
+split <- sample.split(insurance_pred$log_charges, SplitRatio = 0.75) # we want to predict charges so we used this
+train_data <- subset(insurance_pred, split == TRUE)
+test_data <- subset(insurance_pred, split == FALSE)
+
+```
+
+```{r buildidng model}
+# We will build a linear regression model
+# log_charges is the response variable and the rest are multiple predictors
+lm_model <- lm(log_charges ~ age + bmi + is_smoker, data = train_data)
+
+# looking at model summary
+summary(lm_model)
+
+# Predict the response variable values for the test dataset
+predictions <- predict(lm_model, newdata = test_data)
+
+
+# View the predicted values
+#print(predictions)
+
+```
+From the model above, we can see that the estimated coefficients are:
+1. age: each increase in year increases log_charges by 0.049682
+2. bmi: each increase in BMI increases log_charges by 0.015855
+3. is_smoker(TRUE): smoking increases log_charges by 2.216635
+
+Thus, we can conclude that for smokers, smoking is the greatest contributor to the increase in medical charges.
+
+To determine how accurate this prediction is, we also need to evaluate our model's performance. We compare the predicted values (in predictions) to the actual values in the test set. We will use the mean square error (MSE) where a lower score indicates that the model is more accurately able to predict values
+
+```{r evaluate performance}
+# Get inverse of prediction as we are dealing with log values
+#inv_log_preds <- exp(predictions)
+
+# Evaluating
+# Getting the mean square error
+model_sum <- summary(lm_model)
+mse <- mean(model_sum$residuals^2)
+# Converting back to exp form as we were using logs
+mse_exp <- exp(mse)
+
+# Printing
+print('Mean Absolute Error (MAE):')
+print(mse_exp)
+
+
+#pred_results <- data.frame(actual = test_data$log_charges, predicted = predictions)
+#print(pred_results)
+
+# Finding Root Mean Square Error
+#rmse <- sqrt(mean((test_data$log_charges - predictions)^2))
+#cat("RMSE:", rmse, "\n")
+
+```
+The RMSE indicates that
+
+We can also visually check the f
+
+
+
+
+
+
+
+
